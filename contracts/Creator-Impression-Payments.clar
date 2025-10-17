@@ -7,6 +7,17 @@
 (define-constant err-creator-not-found (err u105))
 (define-constant err-invalid-amount (err u106))
 
+(define-constant milestone-bronze u1000)
+(define-constant milestone-silver u10000)
+(define-constant milestone-gold u100000)
+(define-constant milestone-platinum u1000000)
+
+(define-constant multiplier-default u100)
+(define-constant multiplier-bronze u110)
+(define-constant multiplier-silver u125)
+(define-constant multiplier-gold u150)
+(define-constant multiplier-platinum u200)
+
 (define-data-var impression-rate uint u10)
 (define-data-var min-impression-gap uint u10)
 (define-data-var total-creators uint u0)
@@ -196,4 +207,62 @@
 
 (define-read-only (calculate-earnings (impression-count uint))
     (* impression-count (var-get impression-rate))
+)
+
+
+(define-map creator-milestones
+    { creator: principal }
+    {
+        current-tier: (string-ascii 10),
+        multiplier: uint,
+        last-milestone: uint
+    }
+)
+
+(define-read-only (get-creator-milestone (creator principal))
+    (default-to 
+        { current-tier: "none", multiplier: multiplier-default, last-milestone: u0 }
+        (map-get? creator-milestones { creator: creator })
+    )
+)
+
+(define-read-only (calculate-milestone-tier (impression-count uint))
+    (if (>= impression-count milestone-platinum)
+        { tier: "platinum", multiplier: multiplier-platinum, threshold: milestone-platinum }
+        (if (>= impression-count milestone-gold)
+            { tier: "gold", multiplier: multiplier-gold, threshold: milestone-gold }
+            (if (>= impression-count milestone-silver)
+                { tier: "silver", multiplier: multiplier-silver, threshold: milestone-silver }
+                (if (>= impression-count milestone-bronze)
+                    { tier: "bronze", multiplier: multiplier-bronze, threshold: milestone-bronze }
+                    { tier: "none", multiplier: multiplier-default, threshold: u0 }
+                )
+            )
+        )
+    )
+)
+
+(define-private (check-and-upgrade-milestone (creator principal) (total-impressions uint))
+    (let (
+        (current-milestone (get-creator-milestone creator))
+        (new-tier-data (calculate-milestone-tier total-impressions))
+    )
+        (if (> (get multiplier new-tier-data) (get multiplier current-milestone))
+            (map-set creator-milestones
+                { creator: creator }
+                {
+                    current-tier: (get tier new-tier-data),
+                    multiplier: (get multiplier new-tier-data),
+                    last-milestone: (get threshold new-tier-data)
+                }
+            )
+            false
+        )
+    )
+)
+
+(define-private (apply-milestone-multiplier (base-amount uint) (creator principal))
+    (let ((milestone-data (get-creator-milestone creator)))
+        (/ (* base-amount (get multiplier milestone-data)) u100)
+    )
 )
