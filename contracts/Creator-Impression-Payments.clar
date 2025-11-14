@@ -18,6 +18,10 @@
 (define-constant multiplier-gold u150)
 (define-constant multiplier-platinum u200)
 
+(define-constant err-invalid-referral (err u107))
+(define-constant err-self-referral (err u108))
+(define-constant referral-commission-rate u5)
+
 (define-data-var impression-rate uint u10)
 (define-data-var min-impression-gap uint u10)
 (define-data-var total-creators uint u0)
@@ -264,5 +268,77 @@
 (define-private (apply-milestone-multiplier (base-amount uint) (creator principal))
     (let ((milestone-data (get-creator-milestone creator)))
         (/ (* base-amount (get multiplier milestone-data)) u100)
+    )
+)
+
+
+(define-map creator-referrals
+    { creator: principal }
+    { 
+        referrer: (optional principal),
+        referred-count: uint,
+        total-referral-earnings: uint
+    }
+)
+
+(define-map referrer-stats
+    { referrer: principal }
+    { 
+        total-referred: uint,
+        total-commission-earned: uint
+    }
+)
+
+(define-read-only (get-referral-info (creator principal))
+    (default-to 
+        { referrer: none, referred-count: u0, total-referral-earnings: u0 }
+        (map-get? creator-referrals { creator: creator })
+    )
+)
+
+(define-read-only (get-referrer-stats (referrer principal))
+    (default-to 
+        { total-referred: u0, total-commission-earned: u0 }
+        (map-get? referrer-stats { referrer: referrer })
+    )
+)
+
+(define-public (register-creator-with-referral (referrer principal))
+    (let ((creator tx-sender))
+        (asserts! (is-none (map-get? creators { creator: creator })) err-creator-exists)
+        (asserts! (not (is-eq creator referrer)) err-self-referral)
+        (asserts! (is-some (map-get? creators { creator: referrer })) err-creator-not-found)
+        
+        (map-set creators
+            { creator: creator }
+            {
+                registered-at: stacks-block-height,
+                total-impressions: u0,
+                total-earned: u0,
+                active: true
+            }
+        )
+        (map-set creator-impression-count { creator: creator } { count: u0 })
+        (map-set creator-referrals 
+            { creator: creator }
+            { referrer: (some referrer), referred-count: u0, total-referral-earnings: u0 }
+        )
+        
+        (match (map-get? referrer-stats { referrer: referrer })
+            stats (map-set referrer-stats 
+                { referrer: referrer }
+                { 
+                    total-referred: (+ (get total-referred stats) u1),
+                    total-commission-earned: (get total-commission-earned stats)
+                }
+            )
+            (map-set referrer-stats 
+                { referrer: referrer }
+                { total-referred: u1, total-commission-earned: u0 }
+            )
+        )
+        
+        (var-set total-creators (+ (var-get total-creators) u1))
+        (ok true)
     )
 )
